@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serviço de Rastreabilidade e Memória para Agentes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; background:#000; height:100%; overflow:hidden; }
+  body { display:flex; align-items:center; justify-content:center; }
+  #stage { width:1920px; height:1080px; position:relative; flex-shrink:0; transform-origin:center center; }
+  .slide { position:absolute; inset:0; width:1920px; height:1080px; display:none; font-family:'IBM Plex Sans', Arial, sans-serif; }
+  .slide.active { display:flex; }
+  .arrow { width:40px; height:20px; background:#2954C8; clip-path:polygon(0% 25%, 60% 25%, 60% 0%, 100% 50%, 60% 100%, 60% 75%, 0% 75%); flex-shrink:0; }
+  .arrow-down { transform:rotate(90deg); }
+  #hud { position:fixed; right:20px; bottom:16px; display:flex; align-items:center; gap:12px; font-family:'JetBrains Mono', monospace; font-size:14px; color:#8A94AC; z-index:50; }
+  #hud button { background:#1B2A4A; color:#BFD0E8; border:1px solid #2B3A5C; border-radius:6px; padding:4px 10px; cursor:pointer; font-family:inherit; font-size:14px; }
+  #hud button:hover { background:#243B6B; }
+</style>
+</head>
+<body>
+<div id="stage">
+
+<section class="slide active" id="cover" style="background:#14213D;color:#FBFBF8;padding:128px;flex-direction:column;justify-content:center;gap:32px">
+<div style="position:absolute;right:96px;bottom:96px;width:240px;height:240px;opacity:0.6"><svg width="240" height="240" viewBox="0 0 24 24" fill="none" stroke="#1F2E52" stroke-width="1.4"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
+<p style="font-family:'JetBrains Mono', monospace;font-size:24px;letter-spacing:4px;color:#6E93F0;text-transform:uppercase;margin:0">Protótipo — demo ao vivo</p>
+<h1 style="font-size:104px;font-weight:600;line-height:1.05;max-width:1500px;margin:0">Serviço de Rastreabilidade e Memória para Agentes</h1>
+<p style="font-size:32px;color:#BFD0E8;max-width:1200px;line-height:1.4;margin:0">Rastreabilidade completa de execução + Memória e RAG sobre documentos</p>
+</section>
+
+<section class="slide" id="porque" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:48px">
+<h2 style="font-size:60px;font-weight:600;line-height:1.1;max-width:1500px;margin:0">Três perguntas que todo agente de IA levanta</h2>
+<p style="font-size:28px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">O agente respondeu bem. Mas: o que ele fez pra chegar lá? De onde veio a informação? Ele lembra da conversa de ontem?</p>
+<div style="display:flex;gap:32px">
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:40px">
+<div style="width:40px;height:6px;background:#2954C8;border-radius:3px"></div>
+<h3 style="font-size:32px;font-weight:600;margin:0">O que ele fez?</h3>
+<p style="font-size:26px;color:#4A5568;line-height:1.45;margin:0">Toda chamada de ferramenta, todo passo, todo custo — registrado, não deduzido depois.</p>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:40px">
+<div style="width:40px;height:6px;background:#2954C8;border-radius:3px"></div>
+<h3 style="font-size:32px;font-weight:600;margin:0">De onde veio a resposta?</h3>
+<p style="font-size:26px;color:#4A5568;line-height:1.45;margin:0">Documentos indexados, buscados e citados com score — não é "a IA disse".</p>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:40px">
+<div style="width:40px;height:6px;background:#2954C8;border-radius:3px"></div>
+<h3 style="font-size:32px;font-weight:600;margin:0">Ele lembra de mim?</h3>
+<p style="font-size:26px;color:#4A5568;line-height:1.45;margin:0">Preferências e fatos da conversa, guardados e recuperados nas próximas interações.</p>
+</div>
+</div>
+</section>
+
+<section class="slide" id="arquitetura" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:56px">
+<h2 style="font-size:60px;font-weight:600;line-height:1.1;max-width:1500px;margin:0">Dois serviços — ninguém fala direto com o banco</h2>
+<div style="display:flex;flex-direction:column;align-items:center;gap:16px">
+<div style="background:#14213D;border-radius:16px;padding:24px 48px">
+<p style="font-size:30px;font-weight:600;color:#FBFBF8;font-family:'JetBrains Mono', monospace;margin:0">Agente (LLM + orquestrador)</p>
+</div>
+<div style="display:flex;gap:32px;width:100%">
+<div style="flex:1;display:flex;justify-content:center"><div class="arrow arrow-down"></div></div>
+<div style="flex:1;display:flex;justify-content:center"><div class="arrow arrow-down"></div></div>
+</div>
+<div style="display:flex;gap:32px;width:100%">
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:40px">
+<h3 style="font-size:32px;font-weight:600;margin:0">Serviço de Rastreabilidade</h3>
+<p style="font-size:26px;color:#4A5568;line-height:1.45;margin:0">Execuções, passos, tokens, erros e guardrails. Postgres, 18 tabelas. Alta frequência, fire-and-forget.</p>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:40px">
+<h3 style="font-size:32px;font-weight:600;margin:0">Serviço de Memória/RAG</h3>
+<p style="font-size:26px;color:#4A5568;line-height:1.45;margin:0">Busca em documentos + memória de conversa. Qdrant, com Mem0 cuidando da memória por baixo.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="slide" id="roteiro" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:56px">
+<h2 style="font-size:60px;font-weight:600;line-height:1.1;margin:0">O que vamos ver, nessa ordem</h2>
+<div style="display:flex;flex-direction:column">
+<div style="display:flex;align-items:center;gap:40px;padding:28px 8px;border-bottom:1px solid #E3E6E4">
+<p style="font-size:64px;font-weight:700;color:#2954C8;width:100px;font-family:'JetBrains Mono', monospace;margin:0">01</p>
+<p style="font-size:32px;font-weight:600;margin:0">Upload de documento</p>
+<p style="font-size:26px;color:#4A5568;flex:1;margin:0">— chunks sendo criados, ao vivo, no Postgres e no Qdrant</p>
+</div>
+<div style="display:flex;align-items:center;gap:40px;padding:28px 8px;border-bottom:1px solid #E3E6E4">
+<p style="font-size:64px;font-weight:700;color:#2954C8;width:100px;font-family:'JetBrains Mono', monospace;margin:0">02</p>
+<p style="font-size:32px;font-weight:600;margin:0">Conversa com o agente</p>
+<p style="font-size:26px;color:#4A5568;flex:1;margin:0">— busca híbrida, self-query e rerank decidindo a resposta</p>
+</div>
+<div style="display:flex;align-items:center;gap:40px;padding:28px 8px;border-bottom:1px solid #E3E6E4">
+<p style="font-size:64px;font-weight:700;color:#2954C8;width:100px;font-family:'JetBrains Mono', monospace;margin:0">03</p>
+<p style="font-size:32px;font-weight:600;margin:0">Rastreabilidade</p>
+<p style="font-size:26px;color:#4A5568;flex:1;margin:0">— cada passo daquela conversa, registrado em tempo real</p>
+</div>
+<div style="display:flex;align-items:center;gap:40px;padding:28px 8px">
+<p style="font-size:64px;font-weight:700;color:#2954C8;width:100px;font-family:'JetBrains Mono', monospace;margin:0">04</p>
+<p style="font-size:32px;font-weight:600;margin:0">Memória</p>
+<p style="font-size:26px;color:#4A5568;flex:1;margin:0">— o que o agente aprendeu, crescendo a cada interação</p>
+</div>
+</div>
+</section>
+
+<section class="slide" id="p1-titulo" style="background:#14213D;color:#FBFBF8;padding:128px;flex-direction:column;justify-content:center;gap:24px">
+<p style="font-size:220px;font-weight:700;color:#243B6B;line-height:1;font-family:'JetBrains Mono', monospace;margin:0">01</p>
+<h1 style="font-size:88px;font-weight:600;line-height:1.1;margin:0">Upload de documento</h1>
+<p style="font-size:30px;color:#BFD0E8;max-width:1200px;margin:0">Parsing, chunking, contexto e metadados — tudo isso antes de um vetor entrar no Qdrant.</p>
+</section>
+
+<section class="slide" id="p1-conceito" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:48px">
+<h2 style="font-size:60px;font-weight:600;line-height:1.1;max-width:1500px;margin:0">Por que quebrar o documento em pedaços?</h2>
+<p style="font-size:28px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">O agente não lê o documento inteiro a cada pergunta — ele busca só o trecho relevante. O corte tem que respeitar a estrutura do documento (seções, títulos), nunca um tamanho fixo que corta no meio de uma frase.</p>
+<div style="display:flex;gap:32px">
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:40px">
+<h3 style="font-size:32px;font-weight:600;margin:0">Arquivo simples — .md, .txt</h3>
+<p style="font-size:26px;color:#4A5568;line-height:1.45;margin:0">Parser leve embutido, chunking por título e parágrafo. Zero modelo pesado carregado.</p>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:40px">
+<h3 style="font-size:32px;font-weight:600;margin:0">PDF ou DOCX</h3>
+<p style="font-size:26px;color:#4A5568;line-height:1.45;margin:0">Entra o Docling — só nesse caso, e só na primeira vez que chega um desses. Layout complexo, tabelas, hierarquia.</p>
+</div>
+</div>
+</section>
+
+<section class="slide" id="p1-pipeline" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:64px">
+<h2 style="font-size:60px;font-weight:600;line-height:1.1;margin:0">O caminho de um documento até virar busca</h2>
+<div style="display:flex;align-items:center;gap:14px;justify-content:center">
+<div style="width:208px;display:flex;flex-direction:column;gap:6px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:14px;padding:20px">
+<p style="font-size:24px;font-weight:600;color:#14213D;margin:0">Documento</p><p style="font-size:24px;color:#4A5568;margin:0">upload</p>
+</div>
+<div class="arrow"></div>
+<div style="width:208px;display:flex;flex-direction:column;gap:6px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:14px;padding:20px">
+<p style="font-size:24px;font-weight:600;color:#14213D;margin:0">Parser</p><p style="font-size:24px;color:#4A5568;margin:0">leve ou Docling</p>
+</div>
+<div class="arrow"></div>
+<div style="width:208px;display:flex;flex-direction:column;gap:6px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:14px;padding:20px">
+<p style="font-size:24px;font-weight:600;color:#14213D;margin:0">Chunks</p><p style="font-size:24px;color:#4A5568;margin:0">por seção</p>
+</div>
+<div class="arrow"></div>
+<div style="width:208px;display:flex;flex-direction:column;gap:6px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:14px;padding:20px">
+<p style="font-size:24px;font-weight:600;color:#14213D;margin:0">Contexto + metadados</p><p style="font-size:24px;color:#4A5568;margin:0">1 chamada de LLM</p>
+</div>
+<div class="arrow"></div>
+<div style="width:208px;display:flex;flex-direction:column;gap:6px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:14px;padding:20px">
+<p style="font-size:24px;font-weight:600;color:#14213D;margin:0">Embedding</p><p style="font-size:24px;color:#4A5568;margin:0">OpenAI</p>
+</div>
+<div class="arrow"></div>
+<div style="width:208px;display:flex;flex-direction:column;gap:6px;background:#EAF0FE;border:1px solid #C7D6F7;border-radius:14px;padding:20px">
+<p style="font-size:24px;font-weight:600;color:#14213D;margin:0">Qdrant + Postgres</p><p style="font-size:24px;color:#4A5568;margin:0">indexado</p>
+</div>
+</div>
+<p style="font-size:26px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">A mesma chamada de LLM que gera o contexto por chunk também extrai metadados genéricos do documento (categoria, nome, o que fizer sentido) — usados depois pelo self-query.</p>
+</section>
+
+<section class="slide" id="p1-demo" style="background:#14213D;color:#FBFBF8;padding:72px 96px;flex-direction:column;gap:16px">
+<div style="display:flex;align-items:center;justify-content:space-between">
+<div style="display:flex;align-items:center;gap:14px">
+<svg width="30" height="30" viewBox="0 0 24 24" fill="#6E93F0"><polygon points="6 4 20 12 6 20"/></svg>
+<p style="font-family:'JetBrains Mono', monospace;font-size:22px;letter-spacing:3px;color:#6E93F0;text-transform:uppercase;margin:0">Agora ao vivo</p>
+</div>
+<h2 style="font-size:38px;font-weight:600;margin:0">Suba um documento e mostre os chunks nascendo</h2>
+</div>
+<iframe src="http://localhost:8087" style="flex:1;width:100%;border:2px solid #2B3A5C;border-radius:12px;background:#fff"></iframe>
+<p style="font-size:22px;color:#BFD0E8;margin:0">Depois do upload: abra o Postgres (slide de rastreabilidade tem o painel) e mostre a linha nova em <span style="font-family:'JetBrains Mono', monospace;color:#6E93F0">documentos</span>, e os pontos novos em <span style="font-family:'JetBrains Mono', monospace;color:#6E93F0">base_conhecimento</span> no Qdrant (localhost:6333/dashboard).</p>
+</section>
+
+<section class="slide" id="p2-titulo" style="background:#14213D;color:#FBFBF8;padding:128px;flex-direction:column;justify-content:center;gap:24px">
+<p style="font-size:220px;font-weight:700;color:#243B6B;line-height:1;font-family:'JetBrains Mono', monospace;margin:0">02</p>
+<h1 style="font-size:88px;font-weight:600;line-height:1.1;margin:0">Conversa com o agente</h1>
+<p style="font-size:30px;color:#BFD0E8;max-width:1200px;margin:0">Como o agente busca contexto — e as três técnicas que decidem o que ele recebe.</p>
+</section>
+
+<section class="slide" id="p2-conceito" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:48px">
+<h2 style="font-size:60px;font-weight:600;line-height:1.1;max-width:1500px;margin:0">O agente não sabe nada de graça — ele pergunta</h2>
+<p style="font-size:28px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">O LLM recebe duas ferramentas e decide sozinho, a cada pergunta, se precisa chamar uma delas antes de responder.</p>
+<div style="display:flex;gap:32px">
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:40px">
+<h3 style="font-size:32px;font-weight:600;font-family:'JetBrains Mono', monospace;margin:0">buscar_documentos</h3>
+<p style="font-size:26px;color:#4A5568;line-height:1.45;margin:0">RAG sobre os documentos enviados — specs, catálogos, o que foi indexado no Qdrant.</p>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:40px">
+<h3 style="font-size:32px;font-weight:600;font-family:'JetBrains Mono', monospace;margin:0">buscar_memoria</h3>
+<p style="font-size:26px;color:#4A5568;line-height:1.45;margin:0">Fatos e preferências que esse cliente já disse em conversas anteriores.</p>
+</div>
+</div>
+<p style="font-size:26px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">Na demo, o painel "última chamada de ferramenta" mostra exatamente qual delas foi chamada, com qual query — e o que voltou.</p>
+</section>
+
+<section class="slide" id="p2-tecnicas" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:20px">
+<h2 style="font-size:56px;font-weight:600;line-height:1.1;margin:0">Três técnicas, uma resposta</h2>
+<div style="display:flex;justify-content:center">
+<div style="display:flex;align-items:center;gap:16px;background:#14213D;border-radius:14px;padding:16px 32px">
+<p style="font-size:26px;font-weight:600;color:#FBFBF8;margin:0">Pergunta do usuário</p>
+</div>
+</div>
+<div style="display:flex;justify-content:center"><div class="arrow arrow-down"></div></div>
+<div style="display:flex;gap:32px;width:100%">
+<div style="flex:1;display:flex;align-items:center;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:14px;padding:20px 28px">
+<p style="font-size:26px;font-weight:600;color:#14213D;margin:0">Busca híbrida — vetor + palavra-chave (RRF)</p>
+</div>
+<div style="flex:1;display:flex;align-items:center;gap:16px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:14px;padding:20px 28px">
+<p style="font-size:26px;font-weight:600;color:#14213D;margin:0">Self-query — filtro por metadados, em paralelo</p>
+</div>
+</div>
+<div style="display:flex;gap:32px;width:100%">
+<div style="flex:1;display:flex;justify-content:center"><div class="arrow arrow-down"></div></div>
+<div style="flex:1;display:flex;justify-content:center"><div class="arrow arrow-down"></div></div>
+</div>
+<div style="display:flex;justify-content:center">
+<div style="display:flex;align-items:center;gap:16px;background:#EAF0FE;border:1px solid #C7D6F7;border-radius:14px;padding:20px 28px">
+<p style="font-size:26px;font-weight:600;color:#14213D;margin:0">Fusão dos dois ramos — Reciprocal Rank Fusion</p>
+</div>
+</div>
+<div style="display:flex;justify-content:center"><div class="arrow arrow-down"></div></div>
+<div style="display:flex;justify-content:center">
+<div style="display:flex;align-items:center;gap:16px;background:#EAF0FE;border:1px solid #C7D6F7;border-radius:14px;padding:20px 28px">
+<p style="font-size:26px;font-weight:600;color:#14213D;margin:0">Rerank — cross-encoder (Jina), lê pergunta+trecho juntos</p>
+</div>
+</div>
+<div style="display:flex;justify-content:center"><div class="arrow arrow-down"></div></div>
+<div style="display:flex;justify-content:center">
+<div style="display:flex;align-items:center;gap:16px;background:#14213D;border-radius:14px;padding:16px 32px">
+<p style="font-size:26px;font-weight:600;color:#FBFBF8;margin:0">Melhores trechos → LLM monta a resposta</p>
+</div>
+</div>
+</section>
+
+<section class="slide" id="p2-demo" style="background:#14213D;color:#FBFBF8;padding:72px 96px;flex-direction:column;gap:16px">
+<div style="display:flex;align-items:center;justify-content:space-between">
+<div style="display:flex;align-items:center;gap:14px">
+<svg width="30" height="30" viewBox="0 0 24 24" fill="#6E93F0"><polygon points="6 4 20 12 6 20"/></svg>
+<p style="font-family:'JetBrains Mono', monospace;font-size:22px;letter-spacing:3px;color:#6E93F0;text-transform:uppercase;margin:0">Agora ao vivo</p>
+</div>
+<h2 style="font-size:38px;font-weight:600;margin:0">Pergunte ao agente sobre o documento</h2>
+</div>
+<iframe src="http://localhost:8087" style="flex:1;width:100%;border:2px solid #2B3A5C;border-radius:12px;background:#fff"></iframe>
+<p style="font-size:22px;color:#BFD0E8;margin:0"></p>
+</section>
+
+<section class="slide" id="p3-titulo" style="background:#14213D;color:#FBFBF8;padding:128px;flex-direction:column;justify-content:center;gap:24px">
+<p style="font-size:220px;font-weight:700;color:#243B6B;line-height:1;font-family:'JetBrains Mono', monospace;margin:0">03</p>
+<h1 style="font-size:88px;font-weight:600;line-height:1.1;margin:0">Rastreabilidade</h1>
+<p style="font-size:30px;color:#BFD0E8;max-width:1200px;margin:0">A mesma conversa, vista de dentro do Postgres — execução, passos e tokens.</p>
+</section>
+
+<section class="slide" id="p3-conceito" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:48px">
+<h2 style="font-size:60px;font-weight:600;line-height:1.1;max-width:1500px;margin:0">Um turno do agente, três níveis de detalhe</h2>
+<div style="display:flex;align-items:center;gap:14px;justify-content:center">
+<div style="width:340px;display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:32px">
+<p style="font-size:28px;font-weight:600;color:#14213D;font-family:'JetBrains Mono', monospace;margin:0">execucoes</p>
+<p style="font-size:24px;color:#4A5568;margin:0">um turno completo: pergunta → resposta</p>
+</div>
+<div class="arrow"></div>
+<div style="width:340px;display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:32px">
+<p style="font-size:28px;font-weight:600;color:#14213D;font-family:'JetBrains Mono', monospace;margin:0">passos_execucao</p>
+<p style="font-size:24px;color:#4A5568;margin:0">cada tool call, cada chamada de LLM</p>
+</div>
+<div class="arrow"></div>
+<div style="width:340px;display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:32px">
+<p style="font-size:28px;font-weight:600;color:#14213D;font-family:'JetBrains Mono', monospace;margin:0">uso_tokens</p>
+<p style="font-size:24px;color:#4A5568;margin:0">entrada/saída, uma linha por tipo</p>
+</div>
+</div>
+<p style="font-size:28px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">Cada busca em documento ou memória também vira uma linha em <span style="font-family:'JetBrains Mono', monospace;color:#14213D">operacoes_vetoriais</span> — que ponto foi tocado, com qual score.</p>
+</section>
+
+<section class="slide" id="p3-demo" style="background:#14213D;color:#FBFBF8;padding:72px 96px;flex-direction:column;gap:16px">
+<div style="display:flex;align-items:center;justify-content:space-between">
+<div style="display:flex;align-items:center;gap:14px">
+<svg width="30" height="30" viewBox="0 0 24 24" fill="#6E93F0"><polygon points="6 4 20 12 6 20"/></svg>
+<p style="font-family:'JetBrains Mono', monospace;font-size:22px;letter-spacing:3px;color:#6E93F0;text-transform:uppercase;margin:0">Agora ao vivo</p>
+</div>
+<h2 style="font-size:38px;font-weight:600;margin:0">Faça uma pergunta e abra o Postgres na hora</h2>
+</div>
+<iframe src="http://localhost:8090" style="flex:1;width:100%;border:2px solid #2B3A5C;border-radius:12px;background:#0F1420"></iframe>
+<p style="font-size:22px;color:#BFD0E8;margin:0">Painel próprio, direto do Postgres — <b>atualiza sozinho a cada 3s</b>. Peça pro agente algo novo e espere aparecer aqui: <span style="font-family:'JetBrains Mono', monospace;color:#6E93F0">execucoes</span> → <span style="font-family:'JetBrains Mono', monospace;color:#6E93F0">passos_execucao</span> → <span style="font-family:'JetBrains Mono', monospace;color:#6E93F0">uso_tokens</span>.</p>
+</section>
+
+<section class="slide" id="p4-titulo" style="background:#14213D;color:#FBFBF8;padding:128px;flex-direction:column;justify-content:center;gap:24px">
+<p style="font-size:220px;font-weight:700;color:#243B6B;line-height:1;font-family:'JetBrains Mono', monospace;margin:0">04</p>
+<h1 style="font-size:88px;font-weight:600;line-height:1.1;margin:0">Memória</h1>
+<p style="font-size:30px;color:#BFD0E8;max-width:1200px;margin:0">O que o agente decide lembrar — e como isso cresce a cada interação.</p>
+</section>
+
+<section class="slide" id="p4-conceito" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:48px">
+<h2 style="font-size:60px;font-weight:600;line-height:1.1;max-width:1500px;margin:0">Quem decide o que vale a pena lembrar? O Mem0.</h2>
+<p style="font-size:28px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">Depois de cada resposta, em segundo plano (o usuário não espera por isso), a conversa vai pro Mem0 — e ele decide o que fazer com ela.</p>
+<div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:24px">
+<div style="display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:28px">
+<p style="font-size:26px;font-weight:600;color:#2954C8;font-family:'JetBrains Mono', monospace;margin:0">ADD</p>
+<p style="font-size:24px;color:#4A5568;margin:0">fato novo, guarda</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:28px">
+<p style="font-size:26px;font-weight:600;color:#2954C8;font-family:'JetBrains Mono', monospace;margin:0">UPDATE</p>
+<p style="font-size:24px;color:#4A5568;margin:0">preferência mudou</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:28px">
+<p style="font-size:26px;font-weight:600;color:#2954C8;font-family:'JetBrains Mono', monospace;margin:0">DELETE</p>
+<p style="font-size:24px;color:#4A5568;margin:0">informação ficou obsoleta</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:28px">
+<p style="font-size:26px;font-weight:600;color:#8A9199;font-family:'JetBrains Mono', monospace;margin:0">NOOP</p>
+<p style="font-size:24px;color:#4A5568;margin:0">nada relevante — ignora</p>
+</div>
+</div>
+<p style="font-size:28px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">Isolamento por projeto é determinístico, não decidido pelo modelo: <span style="font-family:'JetBrains Mono', monospace;color:#14213D">agent_id = projetos_agentes.id</span>.</p>
+</section>
+
+<section class="slide" id="p4-demo" style="background:#14213D;color:#FBFBF8;padding:128px;flex-direction:column;gap:40px">
+<div style="display:flex;align-items:center;gap:16px">
+<svg width="36" height="36" viewBox="0 0 24 24" fill="#6E93F0"><polygon points="6 4 20 12 6 20"/></svg>
+<p style="font-family:'JetBrains Mono', monospace;font-size:26px;letter-spacing:3px;color:#6E93F0;text-transform:uppercase;margin:0">Agora ao vivo</p>
+</div>
+<h2 style="font-size:68px;font-weight:600;line-height:1.15;max-width:1500px;margin:0">Diga uma preferência e pergunte de novo depois</h2>
+<div style="display:flex;flex-direction:column;margin-top:8px">
+<div style="display:flex;align-items:center;gap:20px;padding:20px 8px;border-bottom:1px solid #2B3A5C">
+<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#6E93F0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12 10 18 20 6"/></svg>
+<p style="font-size:28px;color:#DCE6F7;margin:0">Contar um fato ou preferência ao agente ("prefiro produtos mais baratos")</p>
+</div>
+<div style="display:flex;align-items:center;gap:20px;padding:20px 8px;border-bottom:1px solid #2B3A5C">
+<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#6E93F0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12 10 18 20 6"/></svg>
+<p style="font-size:28px;color:#DCE6F7;margin:0">Contar pontos no Qdrant: <span style="font-family:'JetBrains Mono', monospace;color:#6E93F0">memoria_agente</span> — antes e depois</p>
+</div>
+<div style="display:flex;align-items:center;gap:20px;padding:20px 8px;border-bottom:1px solid #2B3A5C">
+<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#6E93F0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12 10 18 20 6"/></svg>
+<p style="font-size:28px;color:#DCE6F7;margin:0">Aba Validação → Buscar em memória — já vem preenchida com a sessão real</p>
+</div>
+<div style="display:flex;align-items:center;gap:20px;padding:20px 8px">
+<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#6E93F0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12 10 18 20 6"/></svg>
+<p style="font-size:28px;color:#DCE6F7;margin:0">Nova pergunta: "o que eu já disse que prefiro?" — o agente lembra</p>
+</div>
+</div>
+</section>
+
+<section class="slide" id="recap" style="background:#FBFBF8;color:#14213D;padding:128px;flex-direction:column;gap:48px">
+<h2 style="font-size:60px;font-weight:600;line-height:1.1;max-width:1500px;margin:0">Tudo isso, atrás de peças trocáveis</h2>
+<p style="font-size:28px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">Mem0, Qdrant, Docling, o reranker, o self-query — cada um é uma peça (Port & Adapter). Trocar uma significa escrever um adapter novo e mudar uma linha no composition root. Nada mais no projeto precisa saber que a troca aconteceu.</p>
+<div style="display:flex;gap:24px">
+<div style="flex:1;display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:32px;text-align:center">
+<p style="font-size:56px;font-weight:700;color:#2954C8;font-family:'JetBrains Mono', monospace;margin:0">18</p>
+<p style="font-size:24px;color:#4A5568;margin:0">tabelas no Postgres</p>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:32px;text-align:center">
+<p style="font-size:56px;font-weight:700;color:#2954C8;font-family:'JetBrains Mono', monospace;margin:0">7</p>
+<p style="font-size:24px;color:#4A5568;margin:0">Ports/Adapters trocáveis</p>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:8px;background:#FFFFFF;border:1px solid #E3E6E4;border-radius:16px;padding:32px;text-align:center">
+<p style="font-size:56px;font-weight:700;color:#2954C8;font-family:'JetBrains Mono', monospace;margin:0">14</p>
+<p style="font-size:24px;color:#4A5568;margin:0">decisões documentadas (ADRs)</p>
+</div>
+</div>
+<p style="font-size:26px;color:#4A5568;max-width:1400px;line-height:1.5;margin:0">Cada ADR tem contexto → decisão → o que foi medido → consequências.</p>
+</section>
+
+<section class="slide" id="fim" style="background:#14213D;color:#FBFBF8;padding:128px;flex-direction:column;justify-content:center;gap:32px">
+<div style="position:absolute;right:96px;bottom:96px;width:240px;height:240px;opacity:0.6"><svg width="240" height="240" viewBox="0 0 24 24" fill="none" stroke="#1F2E52" stroke-width="1.4"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
+<p style="font-family:'JetBrains Mono', monospace;font-size:24px;letter-spacing:4px;color:#6E93F0;text-transform:uppercase;margin:0">Obrigado</p>
+<h1 style="font-size:88px;font-weight:600;line-height:1.1;max-width:1500px;margin:0">Perguntas?</h1>
+<p style="font-size:30px;color:#BFD0E8;max-width:1200px;margin:0">Todo o raciocínio por trás de cada decisão está documentado nos ADRs do repositório.</p>
+</section>
+
+</div>
+
+<div id="hud">
+  <button id="btn-prev" title="Anterior (seta esquerda)">‹ anterior</button>
+  <span id="counter">1 / 20</span>
+  <button id="btn-next" title="Próximo (seta direita)">próximo ›</button>
+</div>
+
+<script>
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var i = 0;
+
+  function render() {
+    slides.forEach(function (s, idx) { s.classList.toggle('active', idx === i); });
+    document.getElementById('counter').textContent = (i + 1) + ' / ' + slides.length;
+  }
+  function go(delta) {
+    i = Math.max(0, Math.min(slides.length - 1, i + delta));
+    render();
+  }
+  function scaleStage() {
+    var stage = document.getElementById('stage');
+    var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    stage.style.transform = 'scale(' + s + ')';
+  }
+  window.addEventListener('resize', scaleStage);
+  scaleStage();
+  render();
+
+  document.getElementById('btn-prev').addEventListener('click', function () { go(-1); });
+  document.getElementById('btn-next').addEventListener('click', function () { go(1); });
+  document.addEventListener('keydown', function (e) {
+    var tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea') return; // não navega enquanto digita num iframe/campo
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') { go(1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { go(-1); }
+    else if (e.key === 'Home') { i = 0; render(); }
+    else if (e.key === 'End') { i = slides.length - 1; render(); }
+  });
+</script>
+</body>
+</html>
