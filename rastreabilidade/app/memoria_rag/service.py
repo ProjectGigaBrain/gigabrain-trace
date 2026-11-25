@@ -12,6 +12,7 @@ Duas coleções do Qdrant, tratadas de forma bem diferente aqui:
 import asyncio
 import base64
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -20,10 +21,12 @@ from sqlmodel import select
 
 from app.db.models import Documento, OperacaoVetorial
 from app.domain.ports import (
+    ContextualizacaoResultado,
     ContextualizerPort,
     DocumentParserPort,
     EmbeddingPort,
     MemoryPort,
+    QueryAnalisada,
     QueryAnalyzerPort,
     RerankerPort,
     VectorPoint,
@@ -31,6 +34,7 @@ from app.domain.ports import (
 )
 from app.memoria_rag.schemas import (
     DocumentoBuscaRequest,
+    DocumentoRecentesRequest,
     DocumentoUploadRequest,
     MemoriaBuscaRequest,
     MemoriaEscritaRequest,
@@ -41,6 +45,17 @@ logger = logging.getLogger(__name__)
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+@dataclass
+class OperacaoNaoRegistrada:
+    """O que uma escrita de memória devolve quando quem chamou não deu um passo: aconteceu, mas não há linha
+    de bookkeeping. (Não é um OperacaoVetorial: um modelo de tabela do SQLModel não existe sem a sessão.)"""
+
+    colecao_qdrant: str
+    operacao: str
+    resultados: list
+    passo_execucao_id: None = None
 
 
 # Prefixo evita colisão dos metadados genéricos (schema livre, decidido pelo
@@ -57,6 +72,21 @@ def _achatar_metadados(metadados: dict) -> dict:
             continue
         payload[f"meta_{chave}"] = valor
     return payload
+
+
+def _resumir_busca(resultados: list[dict]) -> list[dict]:
+    """O que o bookkeeping guarda de uma BUSCA: o id do ponto, o score e, pra documento, de que
+    documento e versão (`ref`). Nunca o texto: ele já está no Qdrant e, no passo do agente que fez a
+    busca, junto com o prompt que o recebeu (ver docs/decisoes/007 e 018). Guardar o texto aqui seria
+    uma segunda cópia de dado do projeto, visível a quem só precisa saber *o que foi buscado*."""
+    resumo = []
+    for r in resultados:
+        item = {"point_id": r.get("id"), "score": r.get("score")}
+        payload = r.get("payload") or {}
+        if payload.get("chave_documento"):
+            item["ref"] = f"{payload['chave_documento']}@v{payload.get('versao_documento')}"
+        resumo.append(item)
+    return resumo
 
 
 def _fundir_por_rrf(ramos: list[list[dict]], *, limit: int) -> list[dict]:
@@ -106,12 +136,16 @@ class MemoriaRagService:
     # ------------------------------------------------------------------
     async def escrever_memoria(
         self, session: AsyncSession, dados: MemoriaEscritaRequest
-    ) -> OperacaoVetorial:
+    ) -> OperacaoVetorial | OperacaoNaoRegistrada:
         resultados = await self._memory.add(
             dados.mensagens,
             user_id=dados.usuario_externo_id,
             agent_id=str(dados.projeto_agente_id),
         )
+        # Numa ESCRITA o bookkeeping guarda o que o Mem0 decidiu (ADD/UPDATE/DELETE e o fato extraído):
+        # é a única trilha de uma extração feita por LLM, que não é determinística.
+        if dados.passo_execucao_id is None:
+            return OperacaoNaoRegistrada("memoria_agente", "escrita", resultados)
         return await self._registrar_operacao(
             session,
             passo_execucao_id=dados.passo_execucao_id,
@@ -129,13 +163,14 @@ class MemoriaRagService:
             agent_id=str(dados.projeto_agente_id),
             limit=dados.limite,
         )
-        await self._registrar_operacao(
-            session,
-            passo_execucao_id=dados.passo_execucao_id,
-            colecao="memoria_agente",
-            operacao="leitura",
-            resultados=resultados,
-        )
+        if dados.passo_execucao_id is not None:
+            await self._registrar_operacao(
+                session,
+                passo_execucao_id=dados.passo_execucao_id,
+                colecao="memoria_agente",
+                operacao="leitura",
+                resultados=_resumir_busca(resultados),
+            )
         return resultados
 
     # ------------------------------------------------------------------
@@ -147,7 +182,7 @@ class MemoriaRagService:
         conteudo = base64.b64decode(dados.conteudo_base64)
         parseado = await self._parser.parse_and_chunk(conteudo, formato=dados.formato)
 
-        anterior = await self._ultima_versao(session, dados.chave)
+        anterior = await self._ultima_versao(session, dados.projeto_id, dados.chave)
         mesmo_conteudo = anterior is not None and anterior.hash_conteudo == parseado.hash_conteudo
         if mesmo_conteudo and anterior.status == "indexado":
             return anterior  # idempotente de verdade: mesmo conteúdo, já indexado com sucesso
@@ -180,10 +215,16 @@ class MemoriaRagService:
         # pro self-query (ver docs/decisoes/013), na MESMA chamada de LLM —
         # não é uma chamada a mais por documento. Se falhar, `contextos` vem
         # vazio (embedding cai pro chunk puro) e `metadados` vem `{}`.
-        contextualizacao = await self._contextualizer.contextualizar_chunks(
-            parseado.texto_completo, [c.texto for c in parseado.chunks]
-        )
-        metadados_payload = _achatar_metadados(contextualizacao.metadados)
+        if dados.contextualizar:
+            contextualizacao = await self._contextualizer.contextualizar_chunks(
+                parseado.texto_completo, [c.texto for c in parseado.chunks]
+            )
+        else:
+            contextualizacao = ContextualizacaoResultado(
+                contextos=["" for _ in parseado.chunks], metadados={}
+            )
+        metadados_finais = {**contextualizacao.metadados, **(dados.metadados or {})}
+        metadados_payload = _achatar_metadados(metadados_finais)
         textos_para_embedding = [
             f"{contexto}\n\n{chunk.texto}" if contexto else chunk.texto
             for contexto, chunk in zip(contextualizacao.contextos, parseado.chunks)
@@ -202,6 +243,7 @@ class MemoriaRagService:
                     "titulo_secao": chunk.titulo_secao,
                     "texto": chunk.texto,
                     "tipo_documento": documento.tipo,
+                    "criado_em": _now().isoformat(),
                     **metadados_payload,
                 },
             )
@@ -212,7 +254,7 @@ class MemoriaRagService:
         documento.status = "indexado"
         documento.colecao_qdrant = self._docs_collection
         documento.qtd_chunks = len(pontos)
-        documento.metadados = contextualizacao.metadados or None
+        documento.metadados = metadados_finais or None
         documento.processado_em = _now()
         session.add(documento)
         await session.commit()
@@ -225,20 +267,31 @@ class MemoriaRagService:
         filtro_base = {"projeto_id": str(dados.projeto_id)}
         if dados.documento_id:
             filtro_base["documento_id"] = str(dados.documento_id)
+        if dados.tipo:
+            filtro_base["tipo_documento"] = dados.tipo
 
-        # Self-query (ver docs/decisoes/013): separa a pergunta em busca
-        # semântica + filtro estruturado sobre os metadados genéricos vistos
-        # nos documentos deste projeto. Descoberto em runtime — se nenhum
-        # documento tem metadados ainda, `analisar_query` devolve filtro
-        # vazio e a query original, equivalente a não ter self-query.
-        metadados_disponiveis = await self._metadados_disponiveis(session, dados.projeto_id)
-        analisada = await self._query_analyzer.analisar_query(dados.query, metadados_disponiveis)
-        filtro_meta = {f"meta_{k}": v for k, v in analisada.filtros.items()}
+        if dados.filtros_metadados is not None:
+            # Quem chama já decidiu o filtro (ex: o tema de um especialista):
+            # não gasta uma chamada de LLM pra redescobri-lo. Filtro exato,
+            # sem o ramo de cobertura da fusão — a exatidão é o ponto.
+            analisada = QueryAnalisada(busca_semantica=dados.query, filtros={})
+            filtro_meta = {f"meta_{k}": v for k, v in dados.filtros_metadados.items()}
+            fundir_sem_filtro = False
+        else:
+            # Self-query (ver docs/decisoes/013): separa a pergunta em busca
+            # semântica + filtro estruturado sobre os metadados genéricos
+            # vistos nos documentos deste projeto. Descoberto em runtime — se
+            # nenhum documento tem metadados ainda, `analisar_query` devolve
+            # filtro vazio e a query original, equivalente a não ter self-query.
+            metadados_disponiveis = await self._metadados_disponiveis(session, dados.projeto_id)
+            analisada = await self._query_analyzer.analisar_query(dados.query, metadados_disponiveis)
+            filtro_meta = {f"meta_{k}": v for k, v in analisada.filtros.items()}
+            fundir_sem_filtro = True
 
         janela_pre_rerank = min(max(dados.limite * 3, 20), 30)
         vetor = (await self._embedder.embed([analisada.busca_semantica]))[0]
 
-        if filtro_meta:
+        if filtro_meta and fundir_sem_filtro:
             # Self-query propôs filtro: roda o ramo filtrado (precisão) e o
             # ramo sem filtro (cobertura) em paralelo e funde por RRF — ver
             # docs/decisoes/014. Substitui o fallback só-em-zero-resultado
@@ -266,7 +319,7 @@ class MemoriaRagService:
             candidatos = await self._vectorstore.search(
                 self._docs_collection,
                 vetor,
-                filtro=filtro_base,
+                filtro={**filtro_base, **filtro_meta},
                 query_texto=analisada.busca_semantica,
                 limit=janela_pre_rerank,
             )
@@ -276,14 +329,59 @@ class MemoriaRagService:
         # conjunto por relevância de verdade e só então corta pro `limite`
         # final — ver docs/decisoes/012.
         resultados = await self._reranker.rerank(dados.query, candidatos, top_k=dados.limite)
-        await self._registrar_operacao(
-            session,
-            passo_execucao_id=dados.passo_execucao_id,
-            colecao=self._docs_collection,
-            operacao="leitura",
-            resultados=resultados,
-        )
+        if dados.score_minimo is not None:
+            # O corte só faz sentido sobre o score do reranker. Se ele falhou, o score que sobra é o da
+            # fusão (~0,03) e não diz se o trecho é relevante: quem pediu um corte prefere não receber
+            # nada a receber ruído (num projeto com poucos registros, toda busca traria todos eles).
+            resultados = [r for r in resultados if r.get("reranked") and r["score"] >= dados.score_minimo]
+        if dados.passo_execucao_id is not None:
+            await self._registrar_operacao(
+                session,
+                passo_execucao_id=dados.passo_execucao_id,
+                colecao=self._docs_collection,
+                operacao="leitura",
+                resultados=_resumir_busca(resultados),
+            )
         return resultados
+
+    async def documentos_recentes(self, dados: DocumentoRecentesRequest) -> list[dict]:
+        """Registros mais novos do projeto, sem busca por similaridade.
+
+        Um registro pode ter vários trechos (chunks): junta os do mesmo
+        documento, em ordem, e ordena os documentos do mais novo pro mais
+        antigo. Ordena em Python sobre `criado_em` (ISO 8601 em UTC, ordena
+        como texto) — o volume de um projeto é pequeno, e evita exigir um
+        índice numérico no Qdrant só pra isso.
+        """
+        filtro = {"projeto_id": str(dados.projeto_id)}
+        if dados.tipo:
+            filtro["tipo_documento"] = dados.tipo
+        filtro.update({f"meta_{k}": v for k, v in (dados.filtros_metadados or {}).items()})
+        pontos = await self._vectorstore.listar(self._docs_collection, filtro=filtro, limit=500)
+
+        por_documento: dict[str, list[dict]] = {}
+        for ponto in pontos:
+            por_documento.setdefault(ponto["payload"]["documento_id"], []).append(ponto["payload"])
+
+        documentos = []
+        for trechos in por_documento.values():
+            trechos.sort(key=lambda t: t.get("indice_chunk", 0))
+            primeiro = trechos[0]
+            documentos.append(
+                {
+                    "documento_id": primeiro["documento_id"],
+                    "chave": primeiro.get("chave_documento"),
+                    "versao": primeiro.get("versao_documento"),
+                    "tipo": primeiro.get("tipo_documento"),
+                    "criado_em": primeiro.get("criado_em"),
+                    "metadados": {
+                        k.removeprefix("meta_"): v for k, v in primeiro.items() if k.startswith("meta_")
+                    },
+                    "texto": "\n\n".join(t["texto"] for t in trechos),
+                }
+            )
+        documentos.sort(key=lambda d: d["criado_em"] or "", reverse=True)
+        return documentos[: dados.limite]
 
     # ------------------------------------------------------------------
     async def _metadados_disponiveis(
@@ -307,10 +405,12 @@ class MemoriaRagService:
                         vistos.append(v)
         return disponiveis
 
-    async def _ultima_versao(self, session: AsyncSession, chave: str) -> Documento | None:
+    async def _ultima_versao(
+        self, session: AsyncSession, projeto_id, chave: str
+    ) -> Documento | None:
         stmt = (
             select(Documento)
-            .where(Documento.chave == chave)
+            .where(Documento.projeto_id == projeto_id, Documento.chave == chave)
             .order_by(Documento.versao.desc())
             .limit(1)
         )

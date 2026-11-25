@@ -46,6 +46,15 @@ def memoria_rag_service() -> MemoriaRagService:
 
 
 @pytest.fixture
+async def outro_projeto_id(db_session) -> UUID:
+    projeto = Projeto(nome="Outro projeto de teste")
+    db_session.add(projeto)
+    await db_session.commit()
+    await db_session.refresh(projeto)
+    return projeto.id
+
+
+@pytest.fixture
 async def db_session():
     """Requer Postgres real (docker-compose up -d postgres) — ver docstring
     do módulo. Cria as tabelas, roda o teste, derruba tudo no final.

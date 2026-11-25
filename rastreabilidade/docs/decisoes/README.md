@@ -22,3 +22,6 @@ metodologia do artigo.
 | [013](013-self-query-metadados-genericos.md) | Self-query com metadados genéricos extraídos no upload |
 | [014](014-self-query-fusao-paralela.md) | Self-query: fusão em paralelo em vez de fallback condicional |
 | [015](015-retomar-upload-travado.md) | Reenviar documento travado reprocessa, não devolve a linha quebrada |
+| [016](016-integracao-gigabrain-rastreio.md) | Integração com o GigaBrain: rastreio por HTTP, opcional, sem bloquear a conversa |
+| [017](017-memoria-de-decisoes.md) | Memória de decisões: registros curtos, só de acréscimo, sem LLM |
+| [018](018-mem0-no-twin.md) | Mem0 como memória do Twin sobre o PO, e o que não se duplica |

@@ -52,7 +52,9 @@ class JinaRerankerAdapter:
             logger.warning("Falha ao rerankar — devolvendo top_k sem reordenar", exc_info=True)
             return candidatos[:top_k]
 
+        # `reranked`: o score é do cross-encoder. No fallback acima ele não existe, e o score
+        # que sobra é o da fusão (RRF), que não é comparável — quem corta por score precisa saber.
         return [
-            {**candidatos[r["index"]], "score": r["relevance_score"]}
+            {**candidatos[r["index"]], "score": r["relevance_score"], "reranked": True}
             for r in resultados
         ]

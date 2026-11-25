@@ -1,0 +1,7 @@
+# Pacotes e cópias que não fazem parte do código
+*.zip
+/gigabrain-master/
+rastreabilidade/docs/*Copia*.jpg
+
+# Diff temporário das correções do Critic (já está nas branches do GigaBrain)
+rastreabilidade/docs/gigabrain-critic-rascunhos.diff

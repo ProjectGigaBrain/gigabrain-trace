@@ -129,3 +129,15 @@ class QdrantAdapter:
             collection_name=collection,
             points_selector=models.PointIdsList(points=point_ids),
         )
+
+    async def listar(self, collection: str, *, filtro: dict, limit: int = 200) -> list[dict]:
+        condicoes = [
+            models.FieldCondition(key=k, match=models.MatchValue(value=v)) for k, v in filtro.items()
+        ]
+        pontos, _ = await self._client.scroll(
+            collection_name=collection,
+            scroll_filter=models.Filter(must=condicoes),
+            limit=limit,
+            with_payload=True,
+        )
+        return [{"id": str(p.id), "payload": p.payload} for p in pontos]

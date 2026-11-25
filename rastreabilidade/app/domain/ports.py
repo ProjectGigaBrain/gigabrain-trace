@@ -73,6 +73,17 @@ class VectorStorePort(Protocol):
 
     async def delete(self, collection: str, point_ids: list[str]) -> None: ...
 
+    async def listar(
+        self, collection: str, *, filtro: dict, limit: int = 200
+    ) -> list[dict]:
+        """Pontos que casam o filtro, SEM busca por similaridade e sem ordem
+        garantida (quem chama ordena). Cada resultado tem `id` e `payload`.
+        Existe pra consultas por recência ("o que foi decidido por último"),
+        que não têm texto de busca: embedar uma pergunta genérica só pra
+        ordenar por data seria custo sem sentido.
+        """
+        ...
+
 
 # ---------------------------------------------------------------------------
 # Parsing / chunking de documento (Docling, hoje)

@@ -30,6 +30,11 @@ class FakeMemoryPort:
         return [{"id": "mem-1", "score": 0.9, "text": f"memória falsa sobre: {query}"}]
 
 
+def _casa(valor, esperado) -> bool:
+    """Igual ao MatchValue do Qdrant: valor em lista casa se a lista contém."""
+    return esperado in valor if isinstance(valor, list) else valor == esperado
+
+
 class FakeVectorStorePort:
     def __init__(self) -> None:
         self.pontos: dict[str, list[VectorPoint]] = {}
@@ -53,7 +58,14 @@ class FakeVectorStorePort:
         return [
             {"id": p.id, "score": 0.75, "payload": p.payload}
             for p in candidatos
-            if all(p.payload.get(k) == v for k, v in filtro.items())
+            if all(_casa(p.payload.get(k), v) for k, v in filtro.items())
+        ][:limit]
+
+    async def listar(self, collection: str, *, filtro: dict, limit: int = 200) -> list[dict]:
+        return [
+            {"id": p.id, "payload": p.payload}
+            for p in self.pontos.get(collection, [])
+            if all(_casa(p.payload.get(k), v) for k, v in filtro.items())
         ][:limit]
 
     async def delete(self, collection: str, point_ids: list[str]) -> None:
@@ -78,14 +90,25 @@ class FakeEmbeddingPort:
 
 
 class FakeContextualizerPort:
+    def __init__(self) -> None:
+        self.chamadas = 0
+
     async def contextualizar_chunks(
         self, texto_completo: str, chunks: list[str]
     ) -> ContextualizacaoResultado:
+        self.chamadas += 1
         return ContextualizacaoResultado(contextos=["" for _ in chunks], metadados={})
 
 
 class FakeRerankerPort:
-    """Não reordena — só corta pro top_k, igual o fallback real de falha."""
+    """Não reordena — só corta pro top_k, e finge que o cross-encoder rodou (`reranked`)."""
+
+    async def rerank(self, query: str, candidatos: list[dict], *, top_k: int) -> list[dict]:
+        return [{**c, "reranked": True} for c in candidatos[:top_k]]
+
+
+class FakeRerankerQueFalha:
+    """Igual o fallback real quando a API do reranker cai: devolve sem reordenar e sem `reranked`."""
 
     async def rerank(self, query: str, candidatos: list[dict], *, top_k: int) -> list[dict]:
         return candidatos[:top_k]
@@ -94,7 +117,11 @@ class FakeRerankerPort:
 class FakeQueryAnalyzerPort:
     """Não propõe filtro nenhum — equivalente a self-query desligado."""
 
+    def __init__(self) -> None:
+        self.chamadas = 0
+
     async def analisar_query(
         self, query: str, metadados_disponiveis: dict[str, list[str]]
     ) -> QueryAnalisada:
+        self.chamadas += 1
         return QueryAnalisada(busca_semantica=query, filtros={})

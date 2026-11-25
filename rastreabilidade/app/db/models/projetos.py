@@ -84,7 +84,9 @@ class Documento(SQLModel, table=True):
     """
 
     __tablename__ = "documentos"
-    __table_args__ = (UniqueConstraint("chave", "versao"),)
+    # A chave é única POR PROJETO, não global: dois projetos têm o seu "R1" ou
+    # "ata.md" sem se enxergarem (ver docs/decisoes/016).
+    __table_args__ = (UniqueConstraint("projeto_id", "chave", "versao"),)
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     projeto_id: UUID = Field(foreign_key="projetos.id")

@@ -19,7 +19,12 @@ from app.rastreabilidade.schemas import (
 
 
 async def abrir_execucao(session: AsyncSession, dados: ExecucaoCreate) -> Execucao:
-    execucao = Execucao(**dados.model_dump())
+    campos = dados.model_dump(exclude_none=True)
+    if dados.id is not None:
+        existente = await session.get(Execucao, dados.id)
+        if existente is not None:  # reenvio do mesmo id: idempotente
+            return existente
+    execucao = Execucao(**campos)
     session.add(execucao)
     await session.commit()
     await session.refresh(execucao)
@@ -44,8 +49,21 @@ async def registrar_passo(
     execucao = await session.get(Execucao, execucao_id)
     if execucao is None:
         raise HTTPException(status_code=404, detail="Execução não encontrada")
-    passo = PassoExecucao(execucao_id=execucao_id, **dados.model_dump())
+    if dados.id is not None:
+        existente = await session.get(PassoExecucao, dados.id)
+        if existente is not None:  # reenvio do mesmo id: não duplica passo, tokens nem eventos
+            return existente
+
+    campos = dados.model_dump(exclude_none=True, exclude={"tokens", "eventos"})
+    passo = PassoExecucao(execucao_id=execucao_id, **campos)
     session.add(passo)
+    # Tokens e eventos do passo entram na mesma transação: ou o passo e tudo
+    # dele ficam registrados, ou nada — nunca um passo sem os tokens que gastou.
+    await session.flush()
+    for token in dados.tokens:
+        session.add(UsoToken(passo_execucao_id=passo.id, execucao_id=execucao_id, **token.model_dump()))
+    for evento in dados.eventos:
+        session.add(EventoExecucao(passo_execucao_id=passo.id, **evento.model_dump()))
     await session.commit()
     await session.refresh(passo)
     return passo

@@ -13,10 +13,20 @@ antes de rodar pela primeira vez; a lib evolui rápido.
 """
 
 import asyncio
+import inspect
 
 from mem0 import Memory
 
 from app.config import Settings
+
+
+def _palavra_do_limite(busca) -> str:
+    """Como a `search` desta versão do Mem0 chama o número máximo de resultados.
+
+    Na 2.x é `top_k`; antes era `limit`. O erro de usar o nome errado não aparece: a 2.x aceita `**kwargs` e
+    engole o `limit`, então a busca devolveria até 20 resultados (o padrão) em vez dos poucos pedidos.
+    """
+    return "top_k" if "top_k" in inspect.signature(busca).parameters else "limit"
 
 
 class Mem0Adapter:
@@ -39,6 +49,7 @@ class Mem0Adapter:
                 },
             }
         )
+        self._limite = _palavra_do_limite(self._memory.search)
 
     @staticmethod
     def _pick_llm(settings: Settings) -> tuple[str, str, str]:
@@ -66,6 +77,6 @@ class Mem0Adapter:
             self._memory.search,
             query,
             filters={"user_id": user_id, "agent_id": agent_id},
-            limit=limit,
+            **{self._limite: limit},
         )
         return result.get("results", result) if isinstance(result, dict) else result
