@@ -1,9 +1,16 @@
-# Plataforma de Agentes — Rastreabilidade + Memória/RAG
+# gigabrain-trace — Rastreabilidade + Memória/RAG
 
 Plataforma para múltiplos
 agentes de IA: rastreabilidade completa de execução (Postgres) e memória +
 RAG sobre documentos (Mem0 + Qdrant), atrás de dois serviços — nenhum
 consumidor externo acessa banco ou vetor diretamente.
+
+É o serviço de memória e rastreabilidade do
+[GigaBrain](https://github.com/ProjectGigaBrain/gigabrain-api), que o usa
+quando é iniciado com `--hub`. Como ligar os dois está no
+[README da raiz](../README.md#uso-com-o-gigabrain); as decisões da
+integração estão nas ADRs [016](docs/decisoes/016-integracao-gigabrain-rastreio.md),
+[017](docs/decisoes/017-memoria-de-decisoes.md) e [018](docs/decisoes/018-mem0-no-twin.md).
 
 ## Arquitetura
 
@@ -106,6 +113,7 @@ app/
     reranking/                     # JinaRerankerAdapter
     selfquery/                      # OpenAISelfQueryAdapter
   db/models/                # as 18 tabelas, em 3 módulos (catalogo, projetos, execucao)
+  catalogo/                 # endpoints de cadastro: projetos, modelos, sessões, agentes, prompts
   rastreabilidade/           # endpoints + lógica do Serviço de Rastreabilidade
   memoria_rag/                 # endpoints + lógica do Serviço de Memória/RAG
   main.py                       # composition root — só aqui se escolhe a implementação concreta de cada porta
